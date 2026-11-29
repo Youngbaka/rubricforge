@@ -2,7 +2,7 @@
 
 > **QA-Certified Document-to-Rubric Compiler, Instruction-Guided Summarizer & Hybrid AI Evaluation Engine.**
 
-Built by **[Youngbaka](https://github.com/Youngbaka)** | [X (@its_youngbaka)](https://x.com/its_youngbaka) | [LinkedIn](https://linkedin.com/in/marclioun)
+Built by **[Marclioun Zalabaka](https://github.com/Youngbaka)** | [X (@its_youngbaka)](https://x.com/its_youngbaka) | [LinkedIn](https://linkedin.com/in/marclioun)
 
 ## Core Capabilities
 1. **Document-to-Rubric Compiler (`rubricforge compile`):** Converts `.pdf`, `.docx`, `.md`, and `.txt` SOPs into atomic MECE JSON rubrics.
