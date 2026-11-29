@@ -1,0 +1,7 @@
+.venv/
+__pycache__/
+*.egg-info/
+.env
+reports/
+.rubricforge_cache/
+.DS_Store

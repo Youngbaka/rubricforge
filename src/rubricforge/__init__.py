@@ -1,0 +1,5 @@
+__version__ = "0.1.0"
+__author__ = "Youngbaka"
+__github__ = "https://github.com/Youngbaka"
+__x__ = "https://x.com/its_youngbaka"
+__linkedin__ = "https://linkedin.com/in/marclioun"

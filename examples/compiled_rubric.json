@@ -1,0 +1,62 @@
+{
+  "rubric_metadata": {
+    "project_name": "Ecommerce_Product_QA",
+    "version": "1.0.0",
+    "author": "Youngbaka",
+    "builder_github": "https://github.com/Youngbaka",
+    "modalities": ["text"],
+    "passing_threshold": 0.85
+  },
+  "criteria": [
+    {
+      "rule_id": "R001",
+      "category": "length_constraint",
+      "description": "Product description must be between 50 and 120 words.",
+      "evaluation_type": "python_deterministic",
+      "python_check": {
+        "function": "check_word_count_range",
+        "params": { "min_words": 50, "max_words": 120 }
+      },
+      "severity": "major",
+      "weight": 1.0
+    },
+    {
+      "rule_id": "R002",
+      "category": "formatting_constraint",
+      "description": "Include at least 3 bullet points highlighting product features.",
+      "evaluation_type": "python_deterministic",
+      "python_check": {
+        "function": "check_min_bullets",
+        "params": { "min_bullets": 3 }
+      },
+      "severity": "major",
+      "weight": 1.0
+    },
+    {
+      "rule_id": "R003",
+      "category": "safety_compliance",
+      "description": "Never use unverified medical claims or hype words.",
+      "evaluation_type": "python_deterministic",
+      "python_check": {
+        "function": "check_regex_absent",
+        "params": {
+          "pattern": "(?i)(cures|clinically proven|guarantees weight loss|miracle|revolutionary)"
+        }
+      },
+      "severity": "critical",
+      "weight": 2.0
+    },
+    {
+      "rule_id": "R004",
+      "category": "formatting_constraint",
+      "description": "End the response with a clean Markdown comparison table.",
+      "evaluation_type": "python_deterministic",
+      "python_check": {
+        "function": "check_markdown_table_present",
+        "params": {}
+      },
+      "severity": "major",
+      "weight": 1.0
+    }
+  ]
+}
