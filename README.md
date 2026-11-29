@@ -16,4 +16,4 @@ Built by **[Marclioun Zalabaka](https://github.com/Youngbaka)** | [X (@its_young
 4. `rubricforge eval --rubric examples/compiled_rubric.json --tasks examples/sample_tasks.jsonl --out reports/qa_audit.xlsx`
 
 ## License
-MIT License (c) 2026 Youngbaka
+MIT License (c) 2026 Marclioun Zalabaka
