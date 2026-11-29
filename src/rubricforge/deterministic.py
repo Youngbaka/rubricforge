@@ -1,64 +1,80 @@
 import json
 import re
-from typing import Tuple
-from rubricforge.schema import PythonCheckSpec
+from rubricforge.schema import Criterion, CriterionResult
 
-def run_deterministic_check(output_text: str, check: PythonCheckSpec) -> Tuple[bool, str]:
-    fn = check.function
-    params = check.params
 
-    if fn == "check_word_count_range":
-        words = re.findall(r"\b\w+\b", output_text)
-        count = len(words)
-        min_w = params.get("min_words", 0)
-        max_w = params.get("max_words", float("inf"))
-        passed = min_w <= count <= max_w
-        return passed, f"Word count={count} (allowed: {min_w}..{max_w})"
+def run_deterministic_rule(criterion: Criterion, response_text: str) -> CriterionResult:
+    rule = criterion.deterministic_rule
+    if rule is None:
+        return CriterionResult(
+            criterion_id=criterion.id,
+            passed=True,
+            score=1.0,
+            reasoning="No deterministic rule configured; defaulted to pass.",
+            mode_used="deterministic",
+        )
 
-    if fn == "check_min_bullets":
-        bullets = re.findall(r"^\s*(?:[-*•]|\d+\.)\s+", output_text, flags=re.MULTILINE)
-        count = len(bullets)
-        min_b = params.get("min_bullets", 1)
-        passed = count >= min_b
-        return passed, f"Found {count} bullet/list items (minimum required: {min_b})"
+    rule_type = rule.rule_type
 
-    if fn == "check_regex_absent":
-        pattern = params["pattern"]
-        matches = re.findall(pattern, output_text)
-        passed = len(matches) == 0
-        evidence = "No forbidden matches found." if passed else f"Matched forbidden terms: {matches}"
-        return passed, evidence
+    if rule_type == "word_count":
+        words = len(response_text.split())
+        min_ok = rule.min_words is None or words >= rule.min_words
+        max_ok = rule.max_words is None or words <= rule.max_words
+        passed = min_ok and max_ok
+        return CriterionResult(
+            criterion_id=criterion.id,
+            passed=passed,
+            score=1.0 if passed else 0.0,
+            reasoning=f"Word count is {words} (allowed: min={rule.min_words}, max={rule.max_words}).",
+            mode_used="deterministic",
+        )
 
-    if fn == "check_regex_present":
-        pattern = params["pattern"]
-        match = re.search(pattern, output_text)
-        passed = match is not None
-        evidence = f"Matched required pattern: '{match.group(0)}'" if passed else f"Missing required pattern: {pattern}"
-        return passed, evidence
+    if rule_type == "regex":
+        pattern = rule.pattern or ""
+        matched = bool(re.search(pattern, response_text, flags=re.IGNORECASE | re.MULTILINE))
+        must_match = True if rule.must_match is None else rule.must_match
+        passed = matched if must_match else (not matched)
+        return CriterionResult(
+            criterion_id=criterion.id,
+            passed=passed,
+            score=1.0 if passed else 0.0,
+            reasoning=f"Regex pattern '{pattern}' matched={matched} (expected must_match={must_match}).",
+            mode_used="deterministic",
+        )
 
-    if fn == "check_forbidden_prefixes":
-        stripped = output_text.strip()
-        prefixes = params.get("prefixes", [])
-        for pref in prefixes:
-            if stripped.lower().startswith(pref.lower()):
-                return False, f"Output started with forbidden prefix: '{pref}'"
-        return True, "Output starts directly without forbidden filler prefixes."
+    if rule_type == "exact_match":
+        target = (rule.pattern or "").strip()
+        matched = response_text.strip() == target
+        must_match = True if rule.must_match is None else rule.must_match
+        passed = matched if must_match else (not matched)
+        return CriterionResult(
+            criterion_id=criterion.id,
+            passed=passed,
+            score=1.0 if passed else 0.0,
+            reasoning=f"Exact match={matched} against '{target}'.",
+            mode_used="deterministic",
+        )
 
-    if fn == "check_markdown_table_present":
-        has_table = bool(re.search(r"\|.+\|\s*\n\|\s*[-:]+", output_text))
-        return has_table, "Valid Markdown table structure detected." if has_table else "No Markdown table found."
-
-    if fn == "check_trailing_json_keys":
-        required_keys = params.get("required_keys", [])
-        json_blocks = re.findall(r"```(?:json)?\s*(\{.*?\})\s*```", output_text, flags=re.DOTALL)
-        candidate = json_blocks[-1] if json_blocks else output_text.strip()
+    if rule_type == "json_schema":
         try:
-            parsed = json.loads(candidate)
-            missing = [k for k in required_keys if k not in parsed]
-            if missing:
-                return False, f"JSON parsed, but missing required keys: {missing}"
-            return True, f"Valid JSON containing all required keys: {required_keys}"
+            json.loads(response_text)
+            passed = True
+            reason = "Response is valid JSON."
         except Exception as exc:
-            return False, f"Invalid trailing JSON block: {exc}"
+            passed = False
+            reason = f"Invalid JSON response: {exc}"
+        return CriterionResult(
+            criterion_id=criterion.id,
+            passed=passed,
+            score=1.0 if passed else 0.0,
+            reasoning=reason,
+            mode_used="deterministic",
+        )
 
-    return False, f"Unsupported deterministic function: {fn}"
+    return CriterionResult(
+        criterion_id=criterion.id,
+        passed=False,
+        score=0.0,
+        reasoning=f"Unsupported deterministic rule_type: {rule_type}",
+        mode_used="deterministic",
+    )

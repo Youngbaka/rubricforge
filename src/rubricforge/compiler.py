@@ -1,57 +1,89 @@
 import json
 from pathlib import Path
-import docx
+import litellm
 from litellm import completion
-from pypdf import PdfReader
 from rubricforge.schema import CompiledRubric
 
-COMPILER_SYSTEM_PROMPT = """
-You are a Principal AI QA Architect. Convert unstructured project guidelines into an atomic, MECE (Mutually Exclusive, Collectively Exhaustive) JSON rubric.
+litellm.drop_params = True
 
-RULES:
-1. Split compound sentences into separate single-constraint rules (R001, R002...).
-2. Assign evaluation_type:
-   - Use python_deterministic whenever possible using ONLY these supported functions:
-     * check_word_count_range (params: min_words, max_words)
-     * check_min_bullets (params: min_bullets)
-     * check_regex_absent (params: pattern)
-     * check_regex_present (params: pattern)
-     * check_forbidden_prefixes (params: prefixes)
-     * check_markdown_table_present (params: {})
-     * check_trailing_json_keys (params: required_keys)
-   - Use llm_judge for semantic reasoning, tone nuance, prompt adherence, or image/media comparison. Provide explicit scoring_anchors for '1' and '0'.
-3. Set severity to critical for hard compliance/schema/safety gates, major for core task requirements, and minor for stylistic preferences.
-4. Never invent rules not present in the source document.
-5. Output ONLY valid JSON matching the CompiledRubric schema.
+COMPILER_SYSTEM_PROMPT = """
+You are an RLHF Rubric Engineer. Convert the guideline into an atomic JSON rubric with this EXACT structure:
+{
+  "rubric_metadata": {
+    "project_name": "string",
+    "version": "1.0",
+    "author": "Marclioun Zalabaka",
+    "builder_github": "https://github.com/Youngbaka"
+  },
+  "criteria": [
+    {
+      "id": "CRIT-01",
+      "category": "formatting",
+      "description": "Clear atomic requirement",
+      "weight": 1.0,
+      "is_knockout": false,
+      "evaluation_mode": "deterministic",
+      "deterministic_rule": {
+        "rule_type": "word_count",
+        "min_words": 50,
+        "max_words": 120,
+        "pattern": null,
+        "must_match": true
+      },
+      "judge_prompt": "How to grade this criterion"
+    }
+  ]
+}
+Rules:
+- Top-level key MUST be "criteria" (a non-empty list of objects).
+- For deterministic rules, rule_type must be one of: "word_count", "regex", "exact_match", "json_schema".
+- Set "deterministic_rule" to null when "evaluation_mode" is "llm_judge".
+- Output ONLY valid JSON.
 """
 
-def extract_document_text(file_path: Path) -> str:
-    suffix = file_path.suffix.lower()
-    if suffix in {".md", ".txt"}:
-        return file_path.read_text(encoding="utf-8")
+def extract_document_text(input_path: Path) -> str:
+    suffix = input_path.suffix.lower()
     if suffix == ".pdf":
-        reader = PdfReader(str(file_path))
-        return "\n".join(page.extract_text() or "" for page in reader.pages)
+        from pypdf import PdfReader
+        reader = PdfReader(str(input_path))
+        return "\n\n".join(page.extract_text() or "" for page in reader.pages)
     if suffix == ".docx":
-        doc = docx.Document(str(file_path))
-        return "\n".join(p.text for p in doc.paragraphs if p.text.strip())
-    raise ValueError(f"Unsupported guideline format: {suffix}. Use .md, .txt, .pdf, or .docx.")
+        import docx
+        doc = docx.Document(str(input_path))
+        return "\n\n".join(p.text for p in doc.paragraphs if p.text.strip())
+    return input_path.read_text(encoding="utf-8")
 
-def compile_guideline_to_rubric(input_path: Path, project_name: str, model: str = "gpt-4o") -> CompiledRubric:
+def compile_guideline_to_rubric(
+    input_path: Path,
+    project_name: str = "RubricForge_Project",
+    model: str = "gemini/gemini-3.5-flash-lite",
+) -> CompiledRubric:
     raw_text = extract_document_text(input_path)
-    user_prompt = f"Project Name: {project_name}\n\nSOURCE GUIDELINE DOCUMENT:\n{raw_text}"
     response = completion(
         model=model,
         messages=[
             {"role": "system", "content": COMPILER_SYSTEM_PROMPT},
-            {"role": "user", "content": user_prompt},
+            {"role": "user", "content": f"Project: {project_name}\n\nGuideline:\n{raw_text}"},
         ],
         response_format={"type": "json_object"},
-        temperature=0.0,
+        timeout=45,
+        num_retries=3,
     )
-    payload = json.loads(response.choices[0].message.content)
+    content = response.choices[0].message.content.strip()
+    if content.startswith("```"):
+        content = content.strip("`").removeprefix("json").strip()
+    payload = json.loads(content)
+
+    if isinstance(payload, list):
+        payload = {"criteria": payload}
+    elif "criteria" not in payload:
+        for alt_key in ("rules", "rubric", "checks", "items"):
+            if isinstance(payload.get(alt_key), list):
+                payload["criteria"] = payload.pop(alt_key)
+                break
+
     payload.setdefault("rubric_metadata", {})
     payload["rubric_metadata"]["project_name"] = project_name
-    payload["rubric_metadata"]["author"] = "Youngbaka"
-    payload["rubric_metadata"]["builder_github"] = "https://github.com/Youngbaka"
+    payload["rubric_metadata"]["author"] = "Marclioun Zalabaka"
+    payload["rubric_metadata"]["builder_github"] = "[https://github.com/Youngbaka](https://github.com/Youngbaka)"
     return CompiledRubric.model_validate(payload)

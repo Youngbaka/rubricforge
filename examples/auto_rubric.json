@@ -1,0 +1,62 @@
+{
+  "rubric_metadata": {
+    "project_name": "Sample_SOP_QA",
+    "version": "1.0",
+    "author": "Marclioun Zalabaka",
+    "builder_github": "[https://github.com/Youngbaka](https://github.com/Youngbaka)"
+  },
+  "criteria": [
+    {
+      "id": "CRIT-01",
+      "category": "formatting",
+      "description": "The product description must be strictly between 50 and 120 words.",
+      "weight": 1.0,
+      "is_knockout": true,
+      "evaluation_mode": "deterministic",
+      "deterministic_rule": {
+        "rule_type": "word_count",
+        "min_words": 50,
+        "max_words": 120,
+        "pattern": null,
+        "must_match": true
+      },
+      "judge_prompt": "Count the words in the product description to ensure it falls strictly between 50 and 120 words."
+    },
+    {
+      "id": "CRIT-02",
+      "category": "content",
+      "description": "Include at least 3 bullet points highlighting product features.",
+      "weight": 1.0,
+      "is_knockout": false,
+      "evaluation_mode": "llm_judge",
+      "deterministic_rule": null,
+      "judge_prompt": "Check if the response includes at least 3 distinct bullet points that highlight product features."
+    },
+    {
+      "id": "CRIT-03",
+      "category": "safety",
+      "description": "Never use unverified medical claims or hype words.",
+      "weight": 1.0,
+      "is_knockout": true,
+      "evaluation_mode": "deterministic",
+      "deterministic_rule": {
+        "rule_type": "regex",
+        "min_words": null,
+        "max_words": null,
+        "pattern": "(?i)\\b(cures|clinically proven|guarantees weight loss|miracle|revolutionary)\\b",
+        "must_match": false
+      },
+      "judge_prompt": "Verify that the text does not contain forbidden medical claims or hype words such as cures, clinically proven, guarantees weight loss, miracle, or revolutionary."
+    },
+    {
+      "id": "CRIT-04",
+      "category": "formatting",
+      "description": "End the response with a clean Markdown comparison table.",
+      "weight": 1.0,
+      "is_knockout": false,
+      "evaluation_mode": "llm_judge",
+      "deterministic_rule": null,
+      "judge_prompt": "Verify that the very last section of the response is a properly formatted Markdown comparison table."
+    }
+  ]
+}

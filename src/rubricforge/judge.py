@@ -1,102 +1,113 @@
 import base64
 import json
+import mimetypes
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
+import litellm
 from litellm import completion
-from rubricforge.deterministic import run_deterministic_check
-from rubricforge.schema import CompiledRubric, RubricCriterion, RuleResult, TaskAuditReport
+from rubricforge.deterministic import run_deterministic_rule
+from rubricforge.schema import CompiledRubric, Criterion, CriterionResult, TaskEvaluation
+
+litellm.drop_params = True
 
 JUDGE_SYSTEM_PROMPT = """
-You are a QA-Certified AI Evaluator. Grade the candidate AI output (and optional media) strictly against ONE atomic rubric criterion.
-
-CRITICAL PROTOCOL:
-1. Extract verbatim quotes or visual observations FIRST in evidence.
-2. Decide passed (true/false) strictly using the criterion's scoring anchors.
-3. If passed is false, classify root_cause_category as one of:
-   [Instruction_Drift, Format_Violation, Hallucination, Safety_Compliance, Media_Mismatch]
-   and provide a concrete, actionable rewrite instruction in correction_suggestion.
-4. Output ONLY valid JSON with keys: evidence, passed, root_cause_category, correction_suggestion.
+You are an expert RLHF Quality Assurance Auditor.
+Evaluate the candidate response strictly against the provided atomic rubric criterion.
+Respond ONLY with valid JSON in this exact format:
+{
+  "passed": true,
+  "score": 1.0,
+  "reasoning": "Concise step-by-step justification citing specific evidence from the response."
+}
 """
 
-def _encode_image_to_data_url(image_path: str) -> str:
-    path = Path(image_path)
-    mime = "image/png" if path.suffix.lower() == ".png" else "image/jpeg"
-    b64 = base64.b64encode(path.read_bytes()).decode("utf-8")
-    return f"data:{mime};base64,{b64}"
+def _encode_image_to_data_url(image_path: Path) -> str:
+    mime_type, _ = mimetypes.guess_type(str(image_path))
+    mime_type = mime_type or "image/png"
+    encoded = base64.b64encode(image_path.read_bytes()).decode("utf-8")
+    return f"data:{mime_type};base64,{encoded}"
 
-def _evaluate_llm_criterion(criterion: RubricCriterion, task: Dict[str, Any], model: str) -> RuleResult:
-    content_blocks: List[Dict[str, Any]] = [{
-        "type": "text",
-        "text": (
-            f"CRITERION ({criterion.rule_id}): {criterion.description}\n"
-            f"SCORING ANCHORS: {json.dumps(criterion.scoring_anchors or {})}\n\n"
-            f"USER PROMPT:\n{task.get('prompt', 'N/A')}\n\n"
-            f"CANDIDATE AGENT OUTPUT:\n{task.get('output', '')}"
-        ),
-    }]
-    if task.get("reference_image"):
-        content_blocks.append({"type": "text", "text": "REFERENCE IMAGE:"})
-        content_blocks.append({"type": "image_url", "image_url": {"url": _encode_image_to_data_url(task["reference_image"])}})
-    if task.get("generated_image"):
-        content_blocks.append({"type": "text", "text": "GENERATED CANDIDATE IMAGE:"})
-        content_blocks.append({"type": "image_url", "image_url": {"url": _encode_image_to_data_url(task["generated_image"])}})
-    response = completion(
+def _grade_with_llm(
+    criterion: Criterion,
+    prompt: str,
+    response_text: str,
+    model: str,
+    image_path: Optional[Path] = None,
+) -> CriterionResult:
+    eval_text = (
+        f"TASK PROMPT:\n{prompt}\n\n"
+        f"CANDIDATE RESPONSE:\n{response_text}\n\n"
+        f"CRITERION ({criterion.id} - {criterion.category}): {criterion.description}\n"
+        f"GRADING INSTRUCTIONS: {criterion.judge_prompt or criterion.description}"
+    )
+    user_content: Any = eval_text
+    if image_path and image_path.exists():
+        user_content = [
+            {"type": "text", "text": eval_text},
+            {"type": "image_url", "image_url": {"url": _encode_image_to_data_url(image_path)}},
+        ]
+
+    res = completion(
         model=model,
         messages=[
             {"role": "system", "content": JUDGE_SYSTEM_PROMPT},
-            {"role": "user", "content": content_blocks},
+            {"role": "user", "content": user_content},
         ],
         response_format={"type": "json_object"},
-        temperature=0.0,
+        timeout=45,
+        num_retries=3,
     )
-    verdict = json.loads(response.choices[0].message.content)
-    passed = bool(verdict.get("passed", False))
-    return RuleResult(
-        rule_id=criterion.rule_id,
+    raw = res.choices[0].message.content.strip()
+    if raw.startswith("```"):
+        raw = raw.strip("`").removeprefix("json").strip()
+    parsed = json.loads(raw)
+
+    passed = bool(parsed.get("passed", False))
+    score = float(parsed.get("score", 1.0 if passed else 0.0))
+    reasoning = str(parsed.get("reasoning", "No reasoning provided."))
+    return CriterionResult(
+        criterion_id=criterion.id,
         passed=passed,
-        score=criterion.weight if passed else 0.0,
-        max_score=criterion.weight,
-        severity=criterion.severity,
-        evidence=verdict.get("evidence", ""),
-        root_cause_category=None if passed else verdict.get("root_cause_category", "Instruction_Drift"),
-        correction_suggestion=None if passed else verdict.get("correction_suggestion", ""),
+        score=score,
+        reasoning=reasoning,
+        mode_used="llm_judge",
     )
 
-def evaluate_task(task: Dict[str, Any], rubric: CompiledRubric, model: str = "gpt-4o") -> TaskAuditReport:
-    results: List[RuleResult] = []
+def evaluate_task(
+    rubric: CompiledRubric,
+    task_record: Dict[str, Any],
+    model: str = "gemini/gemini-3.5-flash-lite",
+) -> TaskEvaluation:
+    task_id = str(task_record.get("task_id", "unknown_task"))
+    prompt = str(task_record.get("prompt", ""))
+    response_text = str(task_record.get("response", ""))
+    image_raw = task_record.get("image_path")
+    image_path = Path(image_raw) if image_raw else None
+
+    results: List[CriterionResult] = []
+    earned_weight = 0.0
+    total_weight = sum(c.weight for c in rubric.criteria) or 1.0
+    knockout_triggered = False
+
     for criterion in rubric.criteria:
-        if criterion.evaluation_type == "python_deterministic" and criterion.python_check:
-            passed, evidence = run_deterministic_check(task.get("output", ""), criterion.python_check)
-            results.append(RuleResult(
-                rule_id=criterion.rule_id,
-                passed=passed,
-                score=criterion.weight if passed else 0.0,
-                max_score=criterion.weight,
-                severity=criterion.severity,
-                evidence=evidence,
-                root_cause_category=None if passed else "Format_Violation",
-                correction_suggestion=None if passed else f"Fix {criterion.rule_id}: {criterion.description} ({evidence})",
-            ))
+        if criterion.evaluation_mode == "deterministic" and criterion.deterministic_rule:
+            res = run_deterministic_rule(criterion, response_text)
         else:
-            results.append(_evaluate_llm_criterion(criterion, task, model))
-    total_weight = sum(r.max_score for r in results) or 1.0
-    earned_weight = sum(r.score for r in results)
-    final_score = round((earned_weight / total_weight) * 100, 2)
-    critical_failure = any((not r.passed and r.severity == "critical") for r in results)
-    passed_overall = (final_score / 100.0 >= rubric.rubric_metadata.passing_threshold) and not critical_failure
-    passed_list = [f"{r.rule_id}: {r.evidence}" for r in results if r.passed]
-    failed_list = [f"{r.rule_id} [{r.severity.upper()}]: {r.evidence}" for r in results if not r.passed]
-    root_causes = sorted({r.root_cause_category for r in results if r.root_cause_category})
-    corrections = [f"[{r.rule_id}] {r.correction_suggestion}" for r in results if r.correction_suggestion]
-    return TaskAuditReport(
-        task_id=str(task.get("task_id", "unknown")),
-        modality=task.get("modality", "text"),
-        final_score=final_score,
-        status="PASS" if passed_overall else "FAIL",
-        critical_failure=critical_failure,
-        passed_criteria=passed_list,
-        failed_criteria=failed_list,
-        root_causes=root_causes,
-        actionable_correction=" | ".join(corrections) if corrections else "None - all constraints satisfied.",
-        detailed_results=results,
+            res = _grade_with_llm(criterion, prompt, response_text, model=model, image_path=image_path)
+
+        results.append(res)
+        if res.passed:
+            earned_weight += criterion.weight * res.score
+        elif criterion.is_knockout:
+            knockout_triggered = True
+
+    weighted_score = 0.0 if knockout_triggered else round((earned_weight / total_weight) * 100, 2)
+    overall_passed = (not knockout_triggered) and (weighted_score >= 80.0)
+
+    return TaskEvaluation(
+        task_id=task_id,
+        overall_passed=overall_passed,
+        weighted_score=weighted_score,
+        knockout_triggered=knockout_triggered,
+        results=results,
     )

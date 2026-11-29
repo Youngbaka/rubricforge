@@ -1,7 +1,10 @@
 from pathlib import Path
 from typing import Optional
+import litellm
 from litellm import completion
 from rubricforge.compiler import extract_document_text
+
+litellm.drop_params = True
 
 SUMMARIZER_SYSTEM_PROMPT = """
 You are a Principal Technical Analyst and AI Summarization Engine.
@@ -12,7 +15,7 @@ Do not invent facts outside the source document. Output ONLY the requested summa
 def summarize_document(
     input_path: Path,
     instructions: str = "Provide a concise executive summary with 3 key bullet points.",
-    model: str = "gpt-4o",
+    model: str = "gemini/gemini-3.5-flash-lite",
     output_path: Optional[Path] = None,
 ) -> str:
     raw_text = extract_document_text(input_path)
@@ -26,7 +29,8 @@ def summarize_document(
             {"role": "system", "content": SUMMARIZER_SYSTEM_PROMPT},
             {"role": "user", "content": user_prompt},
         ],
-        temperature=0.2,
+        timeout=45,
+        num_retries=3,
     )
     summary = response.choices[0].message.content.strip()
     if output_path:
