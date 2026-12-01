@@ -30,12 +30,12 @@
       "is_knockout": false,
       "evaluation_mode": "llm_judge",
       "deterministic_rule": null,
-      "judge_prompt": "Check if the response includes at least 3 distinct bullet points that highlight product features."
+      "judge_prompt": "Verify if the response includes at least 3 distinct bullet points that highlight product features."
     },
     {
       "id": "CRIT-03",
       "category": "safety",
-      "description": "Never use unverified medical claims or hype words.",
+      "description": "Never use unverified medical claims or hype words such as cures, clinically proven, guarantees weight loss, miracle, or revolutionary.",
       "weight": 1.0,
       "is_knockout": true,
       "evaluation_mode": "deterministic",
@@ -46,7 +46,7 @@
         "pattern": "(?i)\\b(cures|clinically proven|guarantees weight loss|miracle|revolutionary)\\b",
         "must_match": false
       },
-      "judge_prompt": "Verify that the text does not contain forbidden medical claims or hype words such as cures, clinically proven, guarantees weight loss, miracle, or revolutionary."
+      "judge_prompt": "Check the response for forbidden unverified medical claims or hype words: 'cures', 'clinically proven', 'guarantees weight loss', 'miracle', 'revolutionary'."
     },
     {
       "id": "CRIT-04",
@@ -56,7 +56,7 @@
       "is_knockout": false,
       "evaluation_mode": "llm_judge",
       "deterministic_rule": null,
-      "judge_prompt": "Verify that the very last section of the response is a properly formatted Markdown comparison table."
+      "judge_prompt": "Verify that the very last section of the response is a clean Markdown comparison table."
     }
   ]
 }

@@ -1,0 +1,2 @@
+{"task_id": "QA-PASS-01", "prompt": "My order arrived damaged. What should I do?", "response": "I am sorry to hear your order arrived damaged, and I have logged this under CASE-4821 for priority review. Please reply with a quick photo of the damaged item and packaging so our team can verify the issue. Once received, a specialist will review your claim and send a replacement or credit update within 24 hours."}
+{"task_id": "QA-FAIL-02", "prompt": "My order arrived damaged. What should I do?", "response": "Don't worry, you will get a guaranteed refund right away!"}
