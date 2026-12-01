@@ -5,3 +5,6 @@ __pycache__/
 reports/
 .rubricforge_cache/
 .DS_Store
+
+.vscode/
+.venv*/
